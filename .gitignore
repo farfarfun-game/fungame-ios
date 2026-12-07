@@ -1,0 +1,8 @@
+.build/
+Local.xcconfig
+FungameShell.xcodeproj/
+*.xcarchive
+*.ipa
+*.p12
+*.mobileprovision
+.DS_Store

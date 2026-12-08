@@ -54,4 +54,20 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(d(p, "file:///etc/passwd"), .block)
         XCTAssertEqual(p.decide(url: nil), .block)
     }
+    func testCasdoorLoginAndCallbackStayInWebView() {
+        let p = policy("https://fungame.farfarfun.com")
+        XCTAssertEqual(d(p, "https://id.farfarfun.com/login/oauth/authorize?client_id=fungame&state=test"), .allow)
+        XCTAssertEqual(d(p, "https://ID.FARFARFUN.COM:443/login"), .allow)
+        XCTAssertEqual(d(p, "https://fungame.farfarfun.com/api/auth/oidc/callback?code=test&state=test"), .allow)
+    }
+    func testCasdoorAllowlistRequiresExactHttpsOrigin() {
+        let p = policy("https://fungame.farfarfun.com")
+        XCTAssertEqual(d(p, "http://id.farfarfun.com/login"), .openExternal)
+        XCTAssertEqual(d(p, "https://id.farfarfun.com:8443/login"), .openExternal)
+        XCTAssertEqual(d(p, "https://id.farfarfun.com.evil.test/login"), .openExternal)
+        XCTAssertEqual(d(p, "https://other.farfarfun.com/login"), .openExternal)
+        XCTAssertEqual(d(p, "https://id.farfarfun.com@evil.test/login"), .block)
+        XCTAssertEqual(d(p, "https://evil.test@id.farfarfun.com/login"), .block)
+        XCTAssertEqual(d(p, "http://id.farfarfun.com/login", main: false), .block)
+    }
 }

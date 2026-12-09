@@ -7,7 +7,7 @@
 	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
-	<key>CFBundleDisplayName</key><string>FunGame</string>
+	<key>CFBundleDisplayName</key><string>$(APP_DISPLAY_NAME)</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
@@ -20,11 +20,14 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>FungameServerAddress</key><string>$(FUNGAME_SERVER_ADDRESS)</string>
-	<!-- 服务地址可能是 http://IP。仅对 WebView 内容放开 ATS(原生网络请求仍受 ATS 约束),
-	     访问范围由 NavigationPolicy 限制在配置的主机。 -->
+	<key>FungameBundleUI</key><string>$(FUNGAME_BUNDLE_UI)</string>
+	<key>FungameOfflineOnly</key><string>$(FUNGAME_OFFLINE_ONLY)</string>
+	<!-- 服务地址可能是 http://IP，且 bundled 变体使用 127.0.0.1 loopback 托管本地 UI。
+	     仅对 WebView 内容与本地回环放开 ATS，访问范围由 NavigationPolicy 严格限制。 -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+		<key>NSAllowsLocalNetworking</key><true/>
 	</dict>
 </dict>
 </plist>

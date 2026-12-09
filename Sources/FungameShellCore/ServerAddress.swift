@@ -1,8 +1,8 @@
 import Foundation
 
 /// 壳唯一的配置项:服务器地址(IP 或主机名[:端口],http 或 https)。
-public struct ServerAddress: Equatable {
-    public enum ParseError: Error, Equatable {
+public struct ServerAddress: Equatable, Sendable {
+    public enum ParseError: Error, Equatable, Sendable {
         case empty
         case invalid
         case unsupportedScheme
@@ -12,6 +12,12 @@ public struct ServerAddress: Equatable {
     public let scheme: String
     public let host: String
     public let port: Int?
+
+    public init(scheme: String, host: String, port: Int? = nil) {
+        self.scheme = scheme
+        self.host = host
+        self.port = port
+    }
 
     /// WebView 加载的起始 URL。
     public var url: URL {

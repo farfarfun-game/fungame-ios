@@ -3,22 +3,89 @@ import WebKit
 import SafariServices
 import FungameShellCore
 
-/// WebView 直接加载配置的服务器地址;不注入 bridge、不做预热。
+/// WebView 壳控制器：
+/// - `bundleUI == false, offlineOnly == false`（cloud）：直接加载云端 `FUNGAME_SERVER_ADDRESS`；
+/// - `bundleUI == true, offlineOnly == false`（bundled）：启动 loopback `LocalBundleServer` 托管 `WebAssets/` 并反向代理 `/api/*`，
+///   同时在 Casdoor OIDC 登录与回调之间无缝切换并同步 `WKHTTPCookieStore`；
+/// - `offlineOnly == true`（offline）：启动离线模式 `LocalBundleServer`，直接加载 `http://127.0.0.1:<port>/offline`，
+///   不访问云端 API，不做云端 Cookie 同步与 OIDC 跳转。
 final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+    private let bundleUI: Bool
+    private let offlineOnly: Bool
     private let policy: NavigationPolicy?
+    private let localServer: LocalBundleServer?
+    private let startURL: URL?
     private let configError: String?
     private var webView: WKWebView!
     private let fallback = UIStackView()
     private let fallbackLabel = UILabel()
 
-    init(rawAddress: String) {
+    init(rawAddress: String, bundleUI: Bool = false, offlineOnly: Bool = false) {
+        let effectiveBundleUI = bundleUI || offlineOnly
+        self.bundleUI = effectiveBundleUI
+        self.offlineOnly = offlineOnly
+
+        let parsedServer: ServerAddress?
         switch ServerAddress.parse(rawAddress) {
-        case .success(let s): policy = NavigationPolicy(server: s); configError = nil
-        case .failure: policy = nil; configError = "服务器地址配置无效:\"\(rawAddress)\"\n请检查 FUNGAME_SERVER_ADDRESS。"
+        case .success(let server):
+            parsedServer = server
+        case .failure:
+            parsedServer = offlineOnly ? ServerAddress(scheme: "https", host: "offline.local") : nil
+        }
+
+        if let server = parsedServer {
+            if effectiveBundleUI {
+                if let webDir = Bundle.main.url(forResource: "WebAssets", withExtension: nil) {
+                    let serverInstance = LocalBundleServer(
+                        distDir: webDir,
+                        upstreamServer: server,
+                        offlineOnly: offlineOnly
+                    )
+                    do {
+                        let localOrigin = try serverInstance.start()
+                        self.localServer = serverInstance
+                        self.policy = NavigationPolicy(
+                            server: server,
+                            bundledOrigin: localOrigin,
+                            offlineOnly: offlineOnly
+                        )
+                        self.startURL = offlineOnly
+                            ? localOrigin.url.appendingPathComponent("offline")
+                            : localOrigin.url
+                        self.configError = nil
+                    } catch {
+                        serverInstance.stop()
+                        self.localServer = nil
+                        self.policy = nil
+                        self.startURL = nil
+                        self.configError = "本地静态服务启动失败:\(error.localizedDescription)"
+                    }
+                } else {
+                    self.localServer = nil
+                    self.policy = nil
+                    self.startURL = nil
+                    self.configError = "未找到内置 WebAssets 目录，请重新构建本地 UI 版本。"
+                }
+            } else {
+                self.localServer = nil
+                self.policy = NavigationPolicy(server: server)
+                self.startURL = server.url
+                self.configError = nil
+            }
+        } else {
+            self.policy = nil
+            self.localServer = nil
+            self.startURL = nil
+            self.configError = "服务器地址配置无效:\"\(rawAddress)\"\n请检查 FUNGAME_SERVER_ADDRESS。"
         }
         super.init(nibName: nil, bundle: nil)
     }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    deinit {
+        localServer?.stop()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -56,10 +123,19 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     }
 
     @objc private func load() {
-        guard let policy else { showFallback(configError ?? "配置无效", canRetry: false); return }
+        guard let startURL else { showFallback(configError ?? "配置无效", canRetry: false); return }
         fallback.isHidden = true
         webView.isHidden = false
-        webView.load(URLRequest(url: policy.server.url))
+        if bundleUI, !offlineOnly, let localServer {
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+                DispatchQueue.main.async {
+                    localServer.importCookies(cookies)
+                    self?.webView.load(URLRequest(url: startURL))
+                }
+            }
+        } else {
+            webView.load(URLRequest(url: startURL))
+        }
     }
 
     private func showFallback(_ message: String, canRetry: Bool = true) {
@@ -69,17 +145,36 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         webView.isHidden = true
     }
 
-    // MARK: 导航限制
+    // MARK: 导航限制与 OIDC 切换
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let isMain = action.targetFrame?.isMainFrame ?? true
-        switch policy?.decide(url: action.request.url, isMainFrame: isMain) ?? .block {
+        let url = action.request.url
+
+        if !offlineOnly, let oidcURL = policy?.oidcLoginRedirectURL(for: url) {
+            decisionHandler(.cancel)
+            webView.load(URLRequest(url: oidcURL))
+            return
+        }
+
+        if !offlineOnly, isMain, let returnURL = policy?.bundledReturnURL(for: url) {
+            decisionHandler(.cancel)
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+                DispatchQueue.main.async {
+                    self?.localServer?.importCookies(cookies)
+                    self?.webView.load(URLRequest(url: returnURL))
+                }
+            }
+            return
+        }
+
+        switch policy?.decide(url: url, isMainFrame: isMain) ?? .block {
         case .allow: decisionHandler(.allow)
         case .block: decisionHandler(.cancel)
         case .openExternal:
             decisionHandler(.cancel)
-            if let url = action.request.url { openExternally(url) }
+            if let url { openExternally(url) }
         }
     }
 
@@ -87,6 +182,19 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = action.request.url else { return nil }
+        if !offlineOnly, let oidcURL = policy?.oidcLoginRedirectURL(for: url) {
+            webView.load(URLRequest(url: oidcURL))
+            return nil
+        }
+        if !offlineOnly, let returnURL = policy?.bundledReturnURL(for: url) {
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+                DispatchQueue.main.async {
+                    self?.localServer?.importCookies(cookies)
+                    self?.webView.load(URLRequest(url: returnURL))
+                }
+            }
+            return nil
+        }
         switch policy?.decide(url: url, isMainFrame: true) ?? .block {
         case .allow: webView.load(action.request)
         case .openExternal: openExternally(url)
@@ -112,8 +220,9 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         handleLoadError(error)
     }
     private func handleLoadError(_ error: Error) {
-        let code = (error as NSError).code
-        if code == NSURLErrorCancelled { return }  // 被导航策略取消,不是故障
+        let nsError = error as NSError
+        if nsError.code == NSURLErrorCancelled { return }  // 被导航策略取消,不是故障
+        if nsError.domain == "WebKitErrorDomain", nsError.code == 102 { return }  // 策略改写重定向导致的帧中断
         showFallback("无法连接到服务器\n\(error.localizedDescription)")
     }
 

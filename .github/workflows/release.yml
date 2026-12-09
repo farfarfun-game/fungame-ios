@@ -15,19 +15,47 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run Swift package tests
         run: swift test
+      - name: Download compiled web-dist for FungameShellBundled and FungameShellOffline
+        run: |
+          rm -rf WebAssets
+          mkdir -p WebAssets
+          if curl -fsSL https://github.com/farfarfun-game/fungame-core-releases/releases/latest/download/fungame-web-dist.tar.gz \
+            -o "$RUNNER_TEMP/fungame-web-dist.tar.gz"; then
+            tar -xzf "$RUNNER_TEMP/fungame-web-dist.tar.gz" -C WebAssets
+            echo "Unpacked fungame-web-dist into WebAssets/:"
+            ls -lh WebAssets/
+          else
+            echo "::warning::fungame-web-dist.tar.gz not yet published in fungame-core-releases; writing fallback placeholder"
+            echo '<!doctype html><html><head><title>FunGame</title></head><body><h1>FunGame Bundled UI Pending</h1></body></html>' > WebAssets/index.html
+          fi
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
         run: xcodegen generate
-      - name: Build signed IPA (when Apple Developer secrets configured) or Simulator .app fallback
+      - name: Build Cloud, Bundled, and Offline variants (signed IPA or Simulator .app fallback)
         env:
           IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
           IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
           IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          IOS_BUNDLED_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_BUNDLED_PROVISION_PROFILE_BASE64 }}
+          IOS_OFFLINE_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_OFFLINE_PROVISION_PROFILE_BASE64 }}
           IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
         run: |
+          rm -rf release-assets build
           mkdir -p release-assets
           TAG="${GITHUB_REF_NAME:-dev}"
+
+          build_simulator_variant() {
+            local scheme="$1"
+            local out_name="$2"
+            xcodebuild -project FungameShell.xcodeproj -scheme "$scheme" \
+              -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath build/DerivedData build
+            ditto -c -k --sequesterRsrc --keepParent \
+              "build/DerivedData/Build/Products/Debug-iphonesimulator/${scheme}.app" \
+              "release-assets/${out_name}"
+          }
+
           if [ -n "$IOS_CERT_P12_BASE64" ] && [ -n "$IOS_PROVISION_PROFILE_BASE64" ] && [ -n "$IOS_TEAM_ID" ]; then
             KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
             KEYCHAIN_PASS="$(openssl rand -hex 16)"
@@ -38,12 +66,8 @@ jobs:
             security import "$RUNNER_TEMP/dist.p12" -P "$IOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
             security list-keychain -d user -s "$KEYCHAIN_PATH"
             mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-            echo "$IOS_PROVISION_PROFILE_BASE64" | base64 -D > "$HOME/Library/MobileDevice/Provisioning Profiles/fungame.mobileprovision"
-            xcodebuild archive \
-              -project FungameShell.xcodeproj -scheme FungameShell \
-              -configuration Release -sdk iphoneos \
-              -archivePath build/FungameShell.xcarchive \
-              DEVELOPMENT_TEAM="$IOS_TEAM_ID"
+            echo "$IOS_PROVISION_PROFILE_BASE64" | base64 -D > "$HOME/Library/MobileDevice/Provisioning Profiles/fungame-cloud.mobileprovision"
+
             cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -52,31 +76,79 @@ jobs:
             <key>teamID</key><string>${IOS_TEAM_ID}</string>
           </dict></plist>
           PLIST
+
+            # 1. Cloud variant (com.farfarfun.fungame)
+            xcodebuild archive \
+              -project FungameShell.xcodeproj -scheme FungameShellCloud \
+              -configuration Release -sdk iphoneos \
+              -archivePath build/FungameShellCloud.xcarchive \
+              DEVELOPMENT_TEAM="$IOS_TEAM_ID"
             xcodebuild -exportArchive \
-              -archivePath build/FungameShell.xcarchive \
+              -archivePath build/FungameShellCloud.xcarchive \
               -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-              -exportPath build/ipa
-            cp build/ipa/*.ipa "release-assets/fungame-ios-signed-${TAG}.ipa"
+              -exportPath build/ipa-cloud
+            cp build/ipa-cloud/*.ipa "release-assets/fungame-ios-cloud-signed-${TAG}.ipa"
+
+            # 2. Bundled variant (com.farfarfun.fungame.bundled)
+            if [ -n "$IOS_BUNDLED_PROVISION_PROFILE_BASE64" ]; then
+              echo "$IOS_BUNDLED_PROVISION_PROFILE_BASE64" | base64 -D > "$HOME/Library/MobileDevice/Provisioning Profiles/fungame-bundled.mobileprovision"
+              xcodebuild archive \
+                -project FungameShell.xcodeproj -scheme FungameShellBundled \
+                -configuration Release -sdk iphoneos \
+                -archivePath build/FungameShellBundled.xcarchive \
+                DEVELOPMENT_TEAM="$IOS_TEAM_ID"
+              xcodebuild -exportArchive \
+                -archivePath build/FungameShellBundled.xcarchive \
+                -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+                -exportPath build/ipa-bundled
+              cp build/ipa-bundled/*.ipa "release-assets/fungame-ios-bundled-signed-${TAG}.ipa"
+            else
+              echo "::warning::IOS_BUNDLED_PROVISION_PROFILE_BASE64 not set; building Simulator .app fallback for FungameShellBundled"
+              build_simulator_variant FungameShellBundled "fungame-ios-bundled-simulator-${TAG}.zip"
+            fi
+
+            # 3. Offline variant (com.farfarfun.fungame.offline)
+            if [ -n "$IOS_OFFLINE_PROVISION_PROFILE_BASE64" ]; then
+              echo "$IOS_OFFLINE_PROVISION_PROFILE_BASE64" | base64 -D > "$HOME/Library/MobileDevice/Provisioning Profiles/fungame-offline.mobileprovision"
+              xcodebuild archive \
+                -project FungameShell.xcodeproj -scheme FungameShellOffline \
+                -configuration Release -sdk iphoneos \
+                -archivePath build/FungameShellOffline.xcarchive \
+                DEVELOPMENT_TEAM="$IOS_TEAM_ID"
+              xcodebuild -exportArchive \
+                -archivePath build/FungameShellOffline.xcarchive \
+                -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+                -exportPath build/ipa-offline
+              cp build/ipa-offline/*.ipa "release-assets/fungame-ios-offline-signed-${TAG}.ipa"
+            else
+              echo "::warning::IOS_OFFLINE_PROVISION_PROFILE_BASE64 not set; building Simulator .app fallback for FungameShellOffline"
+              build_simulator_variant FungameShellOffline "fungame-ios-offline-simulator-${TAG}.zip"
+            fi
           else
-            echo "::warning::Apple Developer secrets not set; building Simulator .app preview"
-            xcodebuild -project FungameShell.xcodeproj -scheme FungameShell \
-              -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-              -derivedDataPath build/DerivedData build
-            ditto -c -k --sequesterRsrc --keepParent \
-              build/DerivedData/Build/Products/Debug-iphonesimulator/FungameShell.app \
-              "release-assets/fungame-ios-simulator-${TAG}.zip"
+            echo "::warning::Apple Developer secrets not set; building Simulator .app previews for all 3 variants"
+            build_simulator_variant FungameShellCloud "fungame-ios-cloud-simulator-${TAG}.zip"
+            build_simulator_variant FungameShellBundled "fungame-ios-bundled-simulator-${TAG}.zip"
+            build_simulator_variant FungameShellOffline "fungame-ios-offline-simulator-${TAG}.zip"
           fi
-          (cd release-assets && shasum -a 256 * > SHA256SUMS.txt)
+
+          (cd release-assets && rm -f SHA256SUMS.txt && shasum -a 256 * > SHA256SUMS.txt)
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          NOTES="$(printf 'FunGame iOS release (%s).\n\n' "$TAG")$(cat <<'EOF'
+          ### Variants
+          - **Cloud (`FungameShellCloud`, `com.farfarfun.fungame`)**: Thin WKWebView shell loading cloud UI + cloud API directly (`https://fungame.farfarfun.com/`).
+          - **Bundled (`FungameShellBundled`, `com.farfarfun.fungame.bundled`)**: Bundles compiled Web UI/Wasm/offline assets locally via loopback HTTP server (`127.0.0.1`) with transparent `/api/*` reverse proxy and Casdoor OIDC cookie sync to cloud API.
+          - **Offline (`FungameShellOffline`, `com.farfarfun.fungame.offline`)**: Fully offline edition bundling Web UI/Wasm + full offline experience bundle; boots directly into `/offline` with `window.__FUNGAME_OFFLINE__=true`, blocks all cloud/Casdoor navigations, and returns `503` on `/api/*` with zero cloud dependency.
+          EOF
+          )"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
           else
             gh release create "$TAG" release-assets/* \
               --title "$TAG" \
-              --notes "FunGame iOS release (${TAG})."
+              --notes "$NOTES"
           fi

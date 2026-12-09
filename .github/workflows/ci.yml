@@ -10,9 +10,27 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - run: swift test
-      - run: brew install xcodegen
-      - run: xcodegen generate
-      - run: >
-          xcodebuild -project FungameShell.xcodeproj -scheme FungameShell
+      - name: Run Swift package tests
+        run: swift test
+      - name: Ensure WebAssets placeholder exists
+        run: |
+          mkdir -p WebAssets
+          if [ ! -f WebAssets/index.html ]; then
+            echo '<!doctype html><html><head><title>FunGame</title></head><body><h1>FunGame iOS CI Placeholder</h1></body></html>' > WebAssets/index.html
+          fi
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build FungameShellCloud (iOS Simulator)
+        run: >
+          xcodebuild -project FungameShell.xcodeproj -scheme FungameShellCloud
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' build
+      - name: Build FungameShellBundled (iOS Simulator)
+        run: >
+          xcodebuild -project FungameShell.xcodeproj -scheme FungameShellBundled
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' build
+      - name: Build FungameShellOffline (iOS Simulator)
+        run: >
+          xcodebuild -project FungameShell.xcodeproj -scheme FungameShellOffline
           -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' build

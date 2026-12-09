@@ -6,3 +6,5 @@ FungameShell.xcodeproj/
 *.p12
 *.mobileprovision
 .DS_Store
+WebAssets/*
+!WebAssets/.gitkeep

@@ -1,16 +1,17 @@
 name: FungameShell
 options:
-  bundleIdPrefix: com.example
+  bundleIdPrefix: com.farfarfun
   deploymentTarget:
     iOS: "15.0"
 packages:
   FungameShell:
     path: .
 targets:
-  FungameShell:
+  FungameShellCloud:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - path: App
     configFiles:
       Debug: Config.xcconfig
       Release: Config.xcconfig
@@ -24,3 +25,82 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.9"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        PRODUCT_BUNDLE_IDENTIFIER: com.farfarfun.fungame
+        FUNGAME_BUNDLE_UI: "NO"
+        FUNGAME_OFFLINE_ONLY: "NO"
+        APP_DISPLAY_NAME: "FunGame 云端版"
+  FungameShellBundled:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: WebAssets
+        type: folder
+        buildPhase: resources
+    configFiles:
+      Debug: Config.xcconfig
+      Release: Config.xcconfig
+    dependencies:
+      - package: FungameShell
+        product: FungameShellCore
+    settings:
+      base:
+        INFOPLIST_FILE: App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.9"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        PRODUCT_BUNDLE_IDENTIFIER: com.farfarfun.fungame.bundled
+        FUNGAME_BUNDLE_UI: "YES"
+        FUNGAME_OFFLINE_ONLY: "NO"
+        APP_DISPLAY_NAME: "FunGame 本地UI版"
+  FungameShellOffline:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: WebAssets
+        type: folder
+        buildPhase: resources
+    configFiles:
+      Debug: Config.xcconfig
+      Release: Config.xcconfig
+    dependencies:
+      - package: FungameShell
+        product: FungameShellCore
+    settings:
+      base:
+        INFOPLIST_FILE: App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.9"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        PRODUCT_BUNDLE_IDENTIFIER: com.farfarfun.fungame.offline
+        FUNGAME_BUNDLE_UI: "YES"
+        FUNGAME_OFFLINE_ONLY: "YES"
+        APP_DISPLAY_NAME: "FunGame 离线版"
+schemes:
+  FungameShellCloud:
+    build:
+      targets:
+        FungameShellCloud: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  FungameShellBundled:
+    build:
+      targets:
+        FungameShellBundled: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  FungameShellOffline:
+    build:
+      targets:
+        FungameShellOffline: all
+    run:
+      config: Debug
+    archive:
+      config: Release

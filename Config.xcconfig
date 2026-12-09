@@ -4,6 +4,11 @@
 // 服务器地址:IP 或主机名[:端口],可带 http:// 或 https://(缺省 http)。
 FUNGAME_SERVER_ADDRESS = https:/$()/fungame.farfarfun.com
 
+// 默认不打包本地 UI（FungameShellBundled / FungameShellOffline target 在 project.yml 中覆盖）。
+FUNGAME_BUNDLE_UI = NO
+FUNGAME_OFFLINE_ONLY = NO
+APP_DISPLAY_NAME = FunGame
+
 PRODUCT_BUNDLE_IDENTIFIER = com.farfarfun.fungame
 MARKETING_VERSION = 0.1.0
 CURRENT_PROJECT_VERSION = 1

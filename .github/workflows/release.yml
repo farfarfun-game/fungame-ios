@@ -19,15 +19,16 @@ jobs:
         run: |
           rm -rf WebAssets
           mkdir -p WebAssets
-          if curl -fsSL https://github.com/farfarfun-game/fungame-core-releases/releases/latest/download/fungame-web-dist.tar.gz \
-            -o "$RUNNER_TEMP/fungame-web-dist.tar.gz"; then
-            tar -xzf "$RUNNER_TEMP/fungame-web-dist.tar.gz" -C WebAssets
-            echo "Unpacked fungame-web-dist into WebAssets/:"
-            ls -lh WebAssets/
+          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
+            BASE_URL="https://github.com/farfarfun-game/fungame-core-releases/releases/download/${GITHUB_REF_NAME}"
           else
-            echo "::warning::fungame-web-dist.tar.gz not yet published in fungame-core-releases; writing fallback placeholder"
-            echo '<!doctype html><html><head><title>FunGame</title></head><body><h1>FunGame Bundled UI Pending</h1></body></html>' > WebAssets/index.html
+            BASE_URL="https://github.com/farfarfun-game/fungame-core-releases/releases/latest/download"
           fi
+          curl -fsSL "${BASE_URL}/fungame-web-dist.tar.gz" -o "$RUNNER_TEMP/fungame-web-dist.tar.gz"
+          tar -xzf "$RUNNER_TEMP/fungame-web-dist.tar.gz" -C WebAssets
+          test -f WebAssets/index.html
+          echo "Unpacked fungame-web-dist into WebAssets/:"
+          ls -lh WebAssets/
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
@@ -44,13 +45,22 @@ jobs:
           rm -rf release-assets build
           mkdir -p release-assets
           TAG="${GITHUB_REF_NAME:-dev}"
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            MARKETING_VER="${TAG#v}"
+          else
+            MARKETING_VER="$(tr -d '[:space:]' < VERSION 2>/dev/null || echo '0.1.0')"
+          fi
+          IFS=. read -r va vb vc <<< "${MARKETING_VER%%-*}"
+          BUILD_NUM=$(( ${va:-0} * 10000 + ${vb:-1} * 100 + ${vc:-0} ))
+          if [ "$BUILD_NUM" -lt 1 ]; then BUILD_NUM=1; fi
 
           build_simulator_variant() {
             local scheme="$1"
             local out_name="$2"
             xcodebuild -project FungameShell.xcodeproj -scheme "$scheme" \
               -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-              -derivedDataPath build/DerivedData build
+              -derivedDataPath build/DerivedData \
+              MARKETING_VERSION="$MARKETING_VER" CURRENT_PROJECT_VERSION="$BUILD_NUM" build
             ditto -c -k --sequesterRsrc --keepParent \
               "build/DerivedData/Build/Products/Debug-iphonesimulator/${scheme}.app" \
               "release-assets/${out_name}"
@@ -82,6 +92,7 @@ jobs:
               -project FungameShell.xcodeproj -scheme FungameShellCloud \
               -configuration Release -sdk iphoneos \
               -archivePath build/FungameShellCloud.xcarchive \
+              MARKETING_VERSION="$MARKETING_VER" CURRENT_PROJECT_VERSION="$BUILD_NUM" \
               DEVELOPMENT_TEAM="$IOS_TEAM_ID"
             xcodebuild -exportArchive \
               -archivePath build/FungameShellCloud.xcarchive \
@@ -96,6 +107,7 @@ jobs:
                 -project FungameShell.xcodeproj -scheme FungameShellBundled \
                 -configuration Release -sdk iphoneos \
                 -archivePath build/FungameShellBundled.xcarchive \
+                MARKETING_VERSION="$MARKETING_VER" CURRENT_PROJECT_VERSION="$BUILD_NUM" \
                 DEVELOPMENT_TEAM="$IOS_TEAM_ID"
               xcodebuild -exportArchive \
                 -archivePath build/FungameShellBundled.xcarchive \
@@ -114,6 +126,7 @@ jobs:
                 -project FungameShell.xcodeproj -scheme FungameShellOffline \
                 -configuration Release -sdk iphoneos \
                 -archivePath build/FungameShellOffline.xcarchive \
+                MARKETING_VERSION="$MARKETING_VER" CURRENT_PROJECT_VERSION="$BUILD_NUM" \
                 DEVELOPMENT_TEAM="$IOS_TEAM_ID"
               xcodebuild -exportArchive \
                 -archivePath build/FungameShellOffline.xcarchive \
